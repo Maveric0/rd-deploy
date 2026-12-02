@@ -2,8 +2,9 @@
 # =============================================================================
 # make-userdata.sh —— 生成填进云面板"开机脚本"框的加载器（不到 1KB，POSIX sh）
 #
-# 加载器在新实例首次开机时：从 GitHub 下载 bundle → 用 HMAC 验签 → 解密 → 安装两个
-# systemd 服务并启动。验签不通过就不执行（仓库被篡改也无法注入代码）。
+# 加载器在新实例首次开机时：写入 /usr/local/sbin/rustdesk-update 并执行它：从 GitHub 下载 bundle
+# → HMAC 验签 → 解密 → 安装并（重新）启动服务。验签不通过就不执行（仓库被篡改也无法注入代码）。
+# 以后在机器上运行 rustdesk-update 即可不重启更新到最新 bundle。
 # 之后每次开机运行本机已安装的脚本，不再访问 GitHub。
 #
 # 用法：tools/make-userdata.sh [选项]
@@ -64,8 +65,13 @@ if [[ -n "$PUBKEY_FILE" ]]; then
 fi
 
 umask 077
+# 加载器先把自己的核心部分写成 /usr/local/sbin/rustdesk-update，再执行它。
+# 以后在这台机器上运行 rustdesk-update，就能不重启地更新到 GitHub 上的最新 bundle。
 {
   cat <<EOF
+#!/bin/sh
+umask 077
+cat >/usr/local/sbin/rustdesk-update <<'Z'
 #!/bin/sh
 P='$P'
 U=$URL
@@ -83,15 +89,16 @@ RDPASS=$P openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:
 install -m 700 rustdesk-bootstrap.sh /usr/local/sbin/
 install -m 644 rustdesk-bootstrap.service rustdesk-web.service /etc/systemd/system/
 cd /
+systemctl daemon-reload
+systemctl enable rustdesk-bootstrap rustdesk-web
+if [ -t 1 ]; then systemctl restart rustdesk-bootstrap rustdesk-web; echo "updated"; else systemctl restart --no-block rustdesk-bootstrap rustdesk-web; fi
+Z
+chmod 700 /usr/local/sbin/rustdesk-update
+/usr/local/sbin/rustdesk-update
 EOF
   if [[ -n "$PUBKEY" ]]; then
     printf "mkdir -p /root/.ssh; grep -qxF '%s' /root/.ssh/authorized_keys 2>/dev/null || echo '%s' >> /root/.ssh/authorized_keys\n" "$PUBKEY" "$PUBKEY"
   fi
-  cat <<'EOF'
-systemctl daemon-reload
-systemctl enable rustdesk-bootstrap rustdesk-web
-systemctl start --no-block rustdesk-bootstrap rustdesk-web
-EOF
   if [[ -n "$APPEND" ]]; then
     echo "set +e"
     grep -v '^#!' "$APPEND"
