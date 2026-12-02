@@ -77,7 +77,7 @@ d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; cd "$d"
 k=$(printf 'rustdesk-mac:%s' "$P" | openssl dgst -sha256 -r | cut -c1-64)
 n=0
 until curl -fsSL -o e "$U.enc" && curl -fsSL -o m "$U.mac" && [ "$(openssl dgst -sha256 -mac HMAC -macopt "hexkey:$k" -r e | cut -c1-64)" = "$(tr -d ' \n' < m)" ]; do
-  n=$((n+1)); [ $n -lt 30 ] || { echo "bundle verify failed" >&2; exit 1; }; sleep 10
+  n=$((n+1)); [ $n -lt 30 ] || { echo "verify failed" >&2; exit 1; }; sleep 10
 done
 RDPASS=$P openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:RDPASS -in e | tar xzf -
 install -m 700 rustdesk-bootstrap.sh /usr/local/sbin/
