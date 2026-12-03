@@ -36,8 +36,21 @@ export RDPASS
 
 TMP="$(mktemp -d)"; chmod 700 "$TMP"; trap 'rm -rf "$TMP"' EXIT
 # 打包：去掉 macOS 扩展属性；属主统一成 root
+# 把 rustdesk-update 填进 bundle 里的开机脚本：这样任何加载器（包括没写 rustdesk-update 的旧版）
+# 部署出来的机器都有这个命令。它含 bundle 密码，只出现在加密后的 bundle 里，本机明文脚本不变。
+url="$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null)" || die "本仓库没有 origin"
+REPO="$(sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##' <<<"$url")"
+[[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "仓库名不对: $REPO"
+UPD_URL="https://raw.githubusercontent.com/$REPO/main/bundle/rustdesk.bundle"
+mkdir "$TMP/src"
+for f in "${FILES[@]}"; do cp "$SRC/$f" "$TMP/src/$f"; done
+[[ "$(grep -c '^RD_UPDATER_B64=""$' "$SRC/rustdesk-bootstrap.sh")" == 1 ]] || die 'rustdesk-bootstrap.sh 里要有唯一一行 RD_UPDATER_B64=""'
+UPD_B64="$(sed -e "s|@P@|$RDPASS|" -e "s|@U@|$UPD_URL|" "$REPO_DIR/tools/rustdesk-update.in" | openssl base64 -A)"
+sed "s|^RD_UPDATER_B64=\"\"\$|RD_UPDATER_B64=\"$UPD_B64\"|" "$SRC/rustdesk-bootstrap.sh" > "$TMP/src/rustdesk-bootstrap.sh"
+[[ "$(grep -c '^RD_UPDATER_B64="..*"$' "$TMP/src/rustdesk-bootstrap.sh")" == 1 ]] || die "填入 rustdesk-update 失败"
+bash -n "$TMP/src/rustdesk-bootstrap.sh" || die "填入 rustdesk-update 后语法错误"
 COPYFILE_DISABLE=1 tar --format ustar --no-xattrs --no-mac-metadata --no-acls \
-  --uid 0 --gid 0 --uname root --gname root -czf "$TMP/b.tgz" -C "$SRC" "${FILES[@]}"
+  --uid 0 --gid 0 --uname root --gname root -czf "$TMP/b.tgz" -C "$TMP/src" "${FILES[@]}"
 
 openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -md sha256 -salt -pass env:RDPASS \
   -in "$TMP/b.tgz" -out "$TMP/b.enc"

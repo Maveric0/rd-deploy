@@ -1,6 +1,8 @@
 # rustdesk-autodeploy
 
-在 Debian 12/13 云服务器上**开机自动部署 RustDesk 自建服务端**：hbbs/hbbr、Cloudflare DDNS，以及带 HTTPS 的客户端下载页。
+在 Debian 12/13 云服务器上**开机自动部署 RustDesk 自建服务端**：hbbs/hbbr、带 HTTPS 的客户端下载页，以及端口转发（gost + 转发面板的 agent）。
+
+同一个加载器可以放在任意多台服务器上：转发每台都跑；RustDesk、Xboard 节点和下载页只在转发面板选出的一台"主服务器"上跑，主服务器掉线约 1 分钟内换到另一台。DNS 由转发面板统一管理。
 
 任何一台新开的服务器只要在面板的"开机脚本"里填一个不到 1KB 的加载器，第一次开机就会自动装好，配置（包括密钥）和其他服务器完全一致，客户端什么都不用改。
 
@@ -12,17 +14,27 @@
 | `bundle/rustdesk.bundle.mac` | 对 `.enc` 的 HMAC-SHA256 签名 |
 | `tools/seal.sh` | 打包、加密、签名 |
 | `tools/make-userdata.sh` | 生成填进面板的加载器 |
+| `tools/rustdesk-update.in` | `rustdesk-update` 命令的模板（加载器和 bundle 共用） |
 
-明文脚本含私钥和 Cloudflare Token，**不在仓库里**；`.gitignore` 也挡住了它们。
+明文脚本含私钥和令牌，**不在仓库里**；`.gitignore` 也挡住了它们。
 
 ## 开机时发生什么
 
 1. 加载器（cloud-init 首次开机执行一次）从本仓库下载 bundle，**先验签**，签名不对就拒绝执行。没有密码的人无法伪造签名，所以仓库被篡改也注入不了代码。
 2. 解密，安装 `rustdesk-bootstrap.sh` 和两个 systemd 服务，设为开机自启。
-3. **rustdesk-bootstrap.service（重要）**：安装并启动 hbbs/hbbr，然后用 Cloudflare API 把域名指向本机。
-4. **rustdesk-web.service（次要，低优先级，在 3 之后）**：下载官方客户端，Caddy 发布下载页并自动申请证书。它慢或失败都不影响 RustDesk。
+3. **rustdesk-bootstrap.service（重要）**：安装 `rustdesk-update`、`rustdesk-status` 两个命令，启动转发，装好 hbbs/hbbr；是否运行 RustDesk 由面板分配的主/备角色决定。
+4. **rustdesk-web.service（次要，低优先级，在 3 之后）**：下载官方客户端，准备下载页（只在主服务器上开）。它慢或失败都不影响 RustDesk。
 
 之后每次开机都运行本机已安装的脚本，不再访问 GitHub。
+
+## 服务器上的命令
+
+| 命令 | 作用 |
+|---|---|
+| `rustdesk-update` | 不重启，更新到本仓库的最新 bundle 并重新运行部署脚本。可以重复运行。 |
+| `rustdesk-status` | 显示这台是主服务器还是备用、相关服务是否在跑、最近的角色变化。 |
+
+这两个命令由部署脚本本身安装，所以不管机器是用哪个版本的加载器开出来的，跑过一次就有。
 
 ## 使用
 

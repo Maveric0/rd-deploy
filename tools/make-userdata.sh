@@ -34,6 +34,8 @@ while (($#)); do
   shift
 done
 die() { echo "错误: $*" >&2; exit 1; }
+# rustdesk-update 的内容（seal.sh 也用同一模板把它装进 bundle 里的开机脚本）
+render_updater() { sed -e "s|@P@|$1|" -e "s|@U@|$2|" "$REPO_DIR/tools/rustdesk-update.in"; }
 
 if [[ -z "$REPO" ]]; then
   url="$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null)" || die "本仓库没有 origin，请用 --repo 指定"
@@ -68,34 +70,9 @@ umask 077
 # 加载器先把自己的核心部分写成 /usr/local/sbin/rustdesk-update，再执行它。
 # 以后在这台机器上运行 rustdesk-update，就能不重启地更新到 GitHub 上的最新 bundle。
 {
-  cat <<EOF
-#!/bin/sh
-umask 077
-cat >/usr/local/sbin/rustdesk-update <<'Z'
-#!/bin/sh
-P='$P'
-U=$URL
-EOF
-  cat <<'EOF'
-set -e
-command -v openssl >/dev/null && command -v curl >/dev/null || { apt-get update; apt-get install -y openssl curl; }
-d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; cd "$d"
-k=$(printf 'rustdesk-mac:%s' "$P" | openssl dgst -sha256 -r | cut -c1-64)
-n=0
-until curl -fsSL -o e "$U.enc" && curl -fsSL -o m "$U.mac" && [ "$(openssl dgst -sha256 -mac HMAC -macopt "hexkey:$k" -r e | cut -c1-64)" = "$(tr -d ' \n' < m)" ]; do
-  n=$((n+1)); [ $n -lt 30 ] || { echo "verify failed" >&2; exit 1; }; sleep 10
-done
-RDPASS=$P openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:RDPASS -in e | tar xzf -
-install -m 700 rustdesk-bootstrap.sh /usr/local/sbin/
-install -m 644 rustdesk-bootstrap.service rustdesk-web.service /etc/systemd/system/
-cd /
-systemctl daemon-reload
-systemctl enable rustdesk-bootstrap rustdesk-web
-if [ -t 1 ]; then systemctl restart rustdesk-bootstrap rustdesk-web; echo "updated"; else systemctl restart --no-block rustdesk-bootstrap rustdesk-web; fi
-Z
-chmod 700 /usr/local/sbin/rustdesk-update
-/usr/local/sbin/rustdesk-update
-EOF
+  printf '#!/bin/sh\numask 077\ncat >/usr/local/sbin/rustdesk-update <<'"'"'Z'"'"'\n'
+  render_updater "$P" "$URL"
+  printf 'Z\nchmod 700 /usr/local/sbin/rustdesk-update\n/usr/local/sbin/rustdesk-update\n'
   if [[ -n "$PUBKEY" ]]; then
     printf "mkdir -p /root/.ssh; grep -qxF '%s' /root/.ssh/authorized_keys 2>/dev/null || echo '%s' >> /root/.ssh/authorized_keys\n" "$PUBKEY" "$PUBKEY"
   fi
