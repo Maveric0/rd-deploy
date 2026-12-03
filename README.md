@@ -1,8 +1,8 @@
 # rustdesk-autodeploy
 
-在 Debian 12/13 云服务器上**开机自动部署 RustDesk 自建服务端**：hbbs/hbbr、带 HTTPS 的客户端下载页，以及端口转发（gost + 转发面板的 agent）。
+在 Debian 12/13 云服务器上**开机自动部署端口转发**（gost + 转发面板的 agent）和 Xboard 节点。（仓库名和脚本名是历史遗留，RustDesk 服务端和下载页已不再部署。）
 
-同一个加载器可以放在任意多台服务器上：转发每台都跑；RustDesk、Xboard 节点和下载页只在转发面板选出的一台"主服务器"上跑，主服务器掉线约 1 分钟内换到另一台。DNS 由转发面板统一管理。
+同一个加载器可以放在任意多台服务器上：转发每台都跑，开机最先启动；Xboard 节点只在转发面板选出的一台"主服务器"上跑（其他服务器把 443 转给它），主服务器掉线约 1 分钟内换到另一台。DNS 由转发面板统一管理。
 
 任何一台新开的服务器只要在面板的"开机脚本"里填一个不到 1KB 的加载器，第一次开机就会自动装好，配置（包括密钥）和其他服务器完全一致，客户端什么都不用改。
 
@@ -22,8 +22,8 @@
 
 1. 加载器（cloud-init 首次开机执行一次）从本仓库下载 bundle，**先验签**，签名不对就拒绝执行。没有密码的人无法伪造签名，所以仓库被篡改也注入不了代码。
 2. 解密，安装 `rustdesk-bootstrap.sh` 和两个 systemd 服务，设为开机自启。
-3. **rustdesk-bootstrap.service（重要）**：安装 `rustdesk-update`、`rustdesk-status` 两个命令，启动转发，装好 hbbs/hbbr；是否运行 RustDesk 由面板分配的主/备角色决定。
-4. **rustdesk-web.service（次要，低优先级，在 3 之后）**：下载官方客户端，准备下载页（只在主服务器上开）。它慢或失败都不影响 RustDesk。
+3. **rustdesk-bootstrap.service（重要）**：最先启动转发（gost → agent），然后做网络调优，安装 `rustdesk-update`、`rustdesk-status` 两个命令，并清理旧版本装的 RustDesk 服务端和下载页。
+4. **rustdesk-web.service（次要，低优先级，在 3 之后）**：安装 Xboard 节点（只装一次）；装好后这台才能被选为主服务器。是否运行由面板分配的主/备角色决定。它慢或失败都不影响转发。
 
 之后每次开机都运行本机已安装的脚本，不再访问 GitHub。
 
@@ -67,6 +67,6 @@ pbcopy < ../rustdesk-userdata.sh   # 粘贴到面板"开机脚本"框
 
 ## 安全说明
 
-- 密码是 32 字节随机数，存在本地 `rustdesk.pass` 和面板的开机脚本里。**拿到密码就能解密所有历史版本的 bundle**（git 历史是公开的）。怀疑泄露时：换掉 RustDesk 密钥和 Cloudflare Token 本身，再删掉 `rustdesk.pass` 重新 `seal.sh`。
+- 密码是 32 字节随机数，存在本地 `rustdesk.pass` 和面板的开机脚本里。**拿到密码就能解密所有历史版本的 bundle**（git 历史是公开的）。怀疑泄露时：换掉 bundle 里的令牌（agent 令牌、Xboard 令牌）本身，再删掉 `rustdesk.pass` 重新 `seal.sh`。
 - 开机脚本会被面板保存，实例内也能通过云厂商的元数据接口读到。
 - 加载器默认跟随 `main` 分支，所以更新 bundle 后，新开的服务器会自动用新版本；已经在跑的服务器不受影响。
